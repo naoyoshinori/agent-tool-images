@@ -6,7 +6,6 @@
 services:
   agent:
     image: naoyoshinori/agent-tools:latest
-    container_name: agent-tool
     environment:
       # Comma-separated list of tools to install on first startup, or "all".
       # Leave unset/empty to start immediately as a plain base container.
@@ -18,7 +17,7 @@ services:
     volumes:
       - ./workspace:/workspace
       # Persist /home/agent so installed CLIs, self-updates, and credentials survive restarts
-      - agent_home:/home/agent
+      - agent-home:/home/agent
     # Recommended for Playwright Chromium stability in non-root containers
     ipc: host
     shm_size: "1gb"
@@ -27,4 +26,5 @@ services:
     command: ["sleep", "infinity"]
 
 volumes:
-  agent_home:
+  agent-home:
+    name: agent-home

@@ -1,17 +1,16 @@
 # Docker Compose template for OpenAI Codex CLI (codex)
 # Usage:
 #   docker compose up -d
-#   docker compose exec codex codex
+#   docker compose exec agent codex
 services:
-  codex:
+  agent:
     image: naoyoshinori/agent-tools:latest
-    container_name: agent-codex
     environment:
       AGENT_TOOLS: codex
       # OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:
       - ./workspace:/workspace
-      - codex_home:/home/agent
+      - agent-home:/home/agent
     ipc: host
     shm_size: "1gb"
     stdin_open: true
@@ -19,4 +18,5 @@ services:
     command: ["sleep", "infinity"]
 
 volumes:
-  codex_home:
+  agent-home:
+    name: agent-home

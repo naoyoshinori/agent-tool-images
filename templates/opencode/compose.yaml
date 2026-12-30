@@ -1,11 +1,10 @@
 # Docker Compose template for OpenCode (opencode)
 # Usage:
 #   docker compose up -d
-#   docker compose exec opencode opencode
+#   docker compose exec agent opencode
 services:
-  opencode:
+  agent:
     image: naoyoshinori/agent-tools:latest
-    container_name: agent-opencode
     environment:
       AGENT_TOOLS: opencode
       # ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -13,7 +12,7 @@ services:
       # GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     volumes:
       - ./workspace:/workspace
-      - opencode_home:/home/agent
+      - agent-home:/home/agent
     ipc: host
     shm_size: "1gb"
     stdin_open: true
@@ -21,4 +20,5 @@ services:
     command: ["sleep", "infinity"]
 
 volumes:
-  opencode_home:
+  agent-home:
+    name: agent-home

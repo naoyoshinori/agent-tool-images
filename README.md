@@ -39,7 +39,7 @@ For example, to run Claude Code:
 ```bash
 cp templates/claude-code/compose.yaml compose.yaml
 docker compose up -d
-docker compose exec claude-code claude
+docker compose exec agent claude
 ```
 
 Or use `compose.example.yaml` to run multiple tools in a single container:
@@ -57,17 +57,20 @@ docker compose exec agent bash
 
 The templates separate host files from container-managed tool state:
 
-- **`/home/agent` (Docker named volume)**: Persists installed CLIs, self-updates, and login credentials across container restarts and image upgrades, while avoiding host UID/GID and permission issues.
+- **`/home/agent` (shared fixed-name Docker volume `agent-home`)**: Persists installed CLIs, self-updates, and login credentials across container restarts, image upgrades, and multiple projects on the same machine, while avoiding host UID/GID and permission issues.
 - **`/workspace` (host bind mount)**: Mounts your project directory so you can edit and commit files directly from the host. The container runs as `agent` (UID/GID `1000`), which matches macOS (Docker Desktop / OrbStack) and standard Linux/WSL2 users out of the box.
 
 Common day-to-day commands:
 
 ```bash
+# Stop the container while keeping shared CLIs and login sessions
+docker compose down
+
 # Upgrade the base image while keeping installed CLIs and login sessions
 docker compose pull && docker compose up -d
 
-# Reset CLIs and credentials cleanly (keeps host ./workspace untouched)
-docker compose down -v && docker compose up -d
+# Reset the shared agent-home volume across all projects (stop other containers first; keeps host ./workspace untouched)
+docker compose down && docker volume rm agent-home && docker compose up -d
 ```
 
 ## Authentication
@@ -85,11 +88,11 @@ Pass API keys via `.env` or `compose.yaml` environment variables—no browser lo
 
 Because the container does not open a host browser, authenticate once on first run:
 
-1. Start the CLI with `docker compose exec <service> <cli>` and copy the login URL (or device code) printed in the terminal.
+1. Start the CLI with `docker compose exec agent <cli>` and copy the login URL (or device code) printed in the terminal.
 2. Open the URL in your host browser, sign in, and paste the verification code back into the container terminal.
 3. Credentials are stored under `/home/agent` (e.g. `~/.claude/`, `~/.codex/`, `~/.gemini/`, `~/.config/gh/`) inside the named volume, so subsequent restarts and base image updates do not require logging in again.
 
-For headless/device-code flows when a tool defaults to a `localhost` callback, use the CLI's headless option (such as `codex login --device-auth`, `claude setup-token`, or `gh auth login`).
+For headless/device-code flows when a tool defaults to a `localhost` callback, use the CLI's headless option (such as `agy login --no-browser`, `codex login --device-auth`, `claude setup-token`, or `gh auth login`).
 
 ## Tagging & Release Policy
 
