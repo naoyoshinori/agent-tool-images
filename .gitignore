@@ -1,0 +1,9 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+/compose.yaml
+/compose.yml
+/docker-compose.yaml
+/docker-compose.yml
+/workspace/

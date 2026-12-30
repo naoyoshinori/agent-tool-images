@@ -1,0 +1,22 @@
+# Docker Compose template for Gemini CLI (gemini)
+# Usage:
+#   docker compose up -d
+#   docker compose exec gemini-cli gemini
+services:
+  gemini-cli:
+    image: naoyoshinori/agent-tools:latest
+    container_name: agent-gemini-cli
+    environment:
+      AGENT_TOOLS: gemini-cli
+      # GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - ./workspace:/workspace
+      - gemini_cli_home:/home/agent
+    ipc: host
+    shm_size: "1gb"
+    stdin_open: true
+    tty: true
+    command: ["sleep", "infinity"]
+
+volumes:
+  gemini_cli_home:

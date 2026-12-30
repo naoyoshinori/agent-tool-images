@@ -1,0 +1,30 @@
+# Multi-tool Docker Compose example.
+# Usage:
+#   cp compose.example.yaml compose.yaml
+#   docker compose up -d
+#   docker compose exec agent bash
+services:
+  agent:
+    image: naoyoshinori/agent-tools:latest
+    container_name: agent-tool
+    environment:
+      # Comma-separated list of tools to install on first startup, or "all".
+      # Leave unset/empty to start immediately as a plain base container.
+      AGENT_TOOLS: claude-code,codex
+      # Pass API keys from host environment as needed:
+      # ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - ./workspace:/workspace
+      # Persist /home/agent so installed CLIs, self-updates, and credentials survive restarts
+      - agent_home:/home/agent
+    # Recommended for Playwright Chromium stability in non-root containers
+    ipc: host
+    shm_size: "1gb"
+    stdin_open: true
+    tty: true
+    command: ["sleep", "infinity"]
+
+volumes:
+  agent_home:

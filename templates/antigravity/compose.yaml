@@ -1,0 +1,22 @@
+# Docker Compose template for Antigravity CLI (agy)
+# Usage:
+#   docker compose up -d
+#   docker compose exec antigravity agy
+services:
+  antigravity:
+    image: naoyoshinori/agent-tools:latest
+    container_name: agent-antigravity
+    environment:
+      AGENT_TOOLS: antigravity
+      # GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - ./workspace:/workspace
+      - antigravity_home:/home/agent
+    ipc: host
+    shm_size: "1gb"
+    stdin_open: true
+    tty: true
+    command: ["sleep", "infinity"]
+
+volumes:
+  antigravity_home:

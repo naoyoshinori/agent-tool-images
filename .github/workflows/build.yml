@@ -1,0 +1,219 @@
+name: Build and publish image
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - "README.md"
+      - "LICENSE"
+      - "compose.example.yaml"
+      - "templates/**"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional SemVer release tag (e.g. 1.0.0). Leave blank to publish latest + sha tag only."
+        required: false
+        default: ""
+        type: string
+      smoke_install_tools:
+        description: "Optional AGENT_TOOLS value to test during smoke (e.g. claude-code,codex or all)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE_NAME: agent-tools
+
+jobs:
+  resolve-versions:
+    name: Resolve publish tags
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tags: ${{ steps.versions.outputs.tags }}
+      oci_version: ${{ steps.versions.outputs.oci_version }}
+    steps:
+      - id: versions
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          event_name = os.environ["EVENT_NAME"]
+          ref_type = os.environ["REF_TYPE"]
+          ref_name = os.environ["REF_NAME"]
+          input_ver = (os.environ.get("INPUT_VERSION") or "").strip().lstrip("v")
+          short_sha = os.environ["GIT_SHA"][:7]
+
+          semver = ""
+          if ref_type == "tag":
+              semver = ref_name.lstrip("v")
+          elif event_name == "workflow_dispatch" and input_ver:
+              semver = input_ver
+
+          if semver:
+              m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", semver)
+              if not m:
+                  raise SystemExit(f"version must be SemVer X.Y.Z, got: {semver!r}")
+              major, minor, _ = m.groups()
+              tags = [semver, f"{major}.{minor}", major, "latest"]
+              oci_version = semver
+          else:
+              tags = [f"sha-{short_sha}", "latest"]
+              oci_version = f"sha-{short_sha}"
+
+          tags_csv = ",".join(tags)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"tags={tags_csv}\n")
+              fh.write(f"oci_version={oci_version}\n")
+          print(f"Resolved: oci_version={oci_version}, tags={tags_csv}")
+          PY
+
+  build-and-smoke:
+    name: Build & smoke (${{ matrix.arch }})
+    needs: resolve-versions
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Docker Hub
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ vars.DOCKER_IMAGE_REGISTRY || 'docker.io' }}
+          username: ${{ secrets.DOCKER_REGISTRY_USER }}
+          password: ${{ secrets.DOCKER_REGISTRY_PASSWORD }}
+
+      - name: Build agent-tools for local smoke (${{ matrix.arch }})
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: ${{ env.IMAGE_NAME }}:ci-${{ matrix.arch }}
+          cache-from: type=gha,scope=base-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=base-${{ matrix.arch }}
+
+      - name: Smoke test agent-tools (${{ matrix.arch }})
+        env:
+          SMOKE_INSTALL_TOOLS: ${{ github.event.inputs.smoke_install_tools }}
+        run: bash scripts/smoke.sh "${IMAGE_NAME}:ci-${{ matrix.arch }}"
+
+      - name: Push agent-tools by digest (${{ matrix.arch }})
+        id: push-base
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.resolve-versions.outputs.oci_version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.description=Shared base image for AI coding agent CLIs (Claude Code, Codex, Gemini, OpenCode, Antigravity).
+          outputs: type=image,name=${{ (vars.DOCKER_IMAGE_REGISTRY == '' || vars.DOCKER_IMAGE_REGISTRY == 'docker.io' || vars.DOCKER_IMAGE_REGISTRY == 'index.docker.io') && format('{0}/{1}', secrets.DOCKER_REGISTRY_USER, env.IMAGE_NAME) || format('{0}/{1}/{2}', vars.DOCKER_IMAGE_REGISTRY, secrets.DOCKER_REGISTRY_USER, env.IMAGE_NAME) }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=base-${{ matrix.arch }}
+
+      - name: Record image digest (${{ matrix.arch }})
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p /tmp/digests/base
+          printf '%s\n' "${{ steps.push-base.outputs.digest }}" > "/tmp/digests/base/${{ matrix.arch }}"
+
+      - name: Upload digest artifact (${{ matrix.arch }})
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/
+          retention-days: 1
+
+  publish-manifests:
+    name: Publish multi-arch manifests
+    needs:
+      - resolve-versions
+      - build-and-smoke
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ vars.DOCKER_IMAGE_REGISTRY || 'docker.io' }}
+          username: ${{ secrets.DOCKER_REGISTRY_USER }}
+          password: ${{ secrets.DOCKER_REGISTRY_PASSWORD }}
+
+      - name: Download digest artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: digests-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Assemble and push multi-arch manifests
+        env:
+          REGISTRY: ${{ vars.DOCKER_IMAGE_REGISTRY }}
+          REGISTRY_USER: ${{ secrets.DOCKER_REGISTRY_USER }}
+          TAGS_CSV: ${{ needs.resolve-versions.outputs.tags }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${REGISTRY}" || "${REGISTRY}" == "docker.io" || "${REGISTRY}" == "index.docker.io" ]]; then
+            IMAGE_REPO="${REGISTRY_USER}/${IMAGE_NAME}"
+          else
+            IMAGE_REPO="${REGISTRY%/}/${REGISTRY_USER}/${IMAGE_NAME}"
+          fi
+
+          BASE_AMD64="$(cat /tmp/digests/base/amd64)"
+          BASE_ARM64="$(cat /tmp/digests/base/arm64)"
+
+          TAG_ARGS=()
+          IFS=',' read -r -a TAGS <<< "${TAGS_CSV}"
+          for tag in "${TAGS[@]}"; do
+            TAG_ARGS+=(-t "${IMAGE_REPO}:${tag}")
+          done
+
+          docker buildx imagetools create \
+            "${TAG_ARGS[@]}" \
+            "${IMAGE_REPO}@${BASE_AMD64}" \
+            "${IMAGE_REPO}@${BASE_ARM64}"
+
+          docker buildx imagetools inspect "${IMAGE_REPO}:${TAGS[0]}"

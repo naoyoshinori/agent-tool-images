@@ -1,0 +1,22 @@
+# Docker Compose template for Claude Code (claude)
+# Usage:
+#   docker compose up -d
+#   docker compose exec claude-code claude
+services:
+  claude-code:
+    image: naoyoshinori/agent-tools:latest
+    container_name: agent-claude-code
+    environment:
+      AGENT_TOOLS: claude-code
+      # ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - ./workspace:/workspace
+      - claude_code_home:/home/agent
+    ipc: host
+    shm_size: "1gb"
+    stdin_open: true
+    tty: true
+    command: ["sleep", "infinity"]
+
+volumes:
+  claude_code_home:
